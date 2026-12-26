@@ -1,0 +1,22 @@
+[Unit]
+Description=MCP server for markdown notes
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+User=mini-md-mcp
+StateDirectory=mini-md-mcp
+Environment=MINI_MD_MCP_REMOTE=git@github.com:YOU/notes.git
+Environment=MINI_MD_MCP_CLONE=/var/lib/mini-md-mcp/notes
+Environment=MINI_MD_MCP_TOKENS=/etc/mini-md-mcp/tokens.toml
+Environment="GIT_SSH_COMMAND=ssh -i /etc/mini-md-mcp/deploy_key -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=/var/lib/mini-md-mcp/known_hosts"
+ExecStart=/usr/local/bin/mini-md-mcp serve
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target
