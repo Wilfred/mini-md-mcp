@@ -310,6 +310,25 @@ async fn new_preferences_reach_new_sessions() {
 }
 
 #[tokio::test]
+async fn preferences_cant_outgrow_the_instructions() {
+    let long = "x".repeat(4000);
+    let remote = Remote::new(&[("PREFERENCES.md", "Be terse.\n"), ("long.md", &long)]);
+    let store = remote.store().await;
+
+    let error = store
+        .apply("codex", None, edit("PREFERENCES.md", "terse", &long))
+        .await
+        .unwrap_err();
+    assert!(error.to_string().contains("shown to every agent"));
+
+    remote.commit_and_push(&[("PREFERENCES.md", &long)]);
+    store
+        .apply("codex", None, edit("PREFERENCES.md", &long, &long[1..]))
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
 async fn paths_differing_only_by_case_are_rejected() {
     let remote = Remote::new(&[("PREFERENCES.md", "Hi\n"), ("rust/cli.md", "x\n")]);
     let client = remote.client().await;

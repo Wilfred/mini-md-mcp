@@ -18,6 +18,7 @@ use tokio::sync::{Mutex, RwLock};
 use crate::{
     git::Repo,
     notes::{NotePath, content_hash, relative_path},
+    server::MAX_PREFERENCES_CHARS,
 };
 
 /// Sent to clients when they connect, so agents see it without calling a tool.
@@ -242,6 +243,9 @@ impl Inner {
                     ),
                     (Some(current), Some(expected)) => check_hash(path, current, expected)?,
                 }
+                if path.as_str() == PREFERENCES {
+                    check_preferences_size(current.as_deref(), content)?;
+                }
                 self.write(path, content)?;
                 Ok(Some(content_hash(content)))
             }
@@ -257,6 +261,9 @@ impl Inner {
                     ),
                 }
                 let content = current.replacen(old.as_str(), new, 1);
+                if path.as_str() == PREFERENCES {
+                    check_preferences_size(Some(&current), &content)?;
+                }
                 self.write(path, &content)?;
                 Ok(Some(content_hash(&content)))
             }
@@ -279,6 +286,9 @@ impl Inner {
                     && existing != from.as_str()
                 {
                     bail!("{to} differs only by case from {existing}: choose another path");
+                }
+                if to.as_str() == PREFERENCES {
+                    check_preferences_size(None, &content)?;
                 }
                 self.create_parent(to)?;
                 self.root.rename(from.as_str(), &self.root, to.as_str())?;
@@ -401,6 +411,18 @@ impl Change {
             Self::Move { from, to } => format!("Move {from} to {to}"),
         }
     }
+}
+
+/// Preferences that are too long would be cut in the server's instructions.
+fn check_preferences_size(current: Option<&str>, new: &str) -> Result<()> {
+    let size = |content: &str| content.trim().chars().count();
+    let new = size(new);
+    ensure!(
+        new <= MAX_PREFERENCES_CHARS || current.is_some_and(|current| new <= size(current)),
+        "{PREFERENCES} would be {new} characters, and only {MAX_PREFERENCES_CHARS} can be shown to \
+         every agent: shorten it, or put details in other notes"
+    );
+    Ok(())
 }
 
 fn check_hash(path: &NotePath, current: &str, expected: &str) -> Result<()> {

@@ -44,6 +44,14 @@ learnt, used by all their agents on all their machines.
 containing a one-line `description`, which `list` shows.
 - PREFERENCES.md is shown to every agent, so keep it short. Put details in other notes.";
 
+const PREFERENCES_HEADING: &str = "\n\n# PREFERENCES.md\n\n";
+
+/// Longer preferences don't fit in the instructions. The other text is ASCII, so
+/// its length in bytes is its length in characters.
+pub(crate) const MAX_PREFERENCES_CHARS: usize =
+    MAX_INSTRUCTIONS_CHARS - INSTRUCTIONS.len() - PREFERENCES_HEADING.len();
+const _: () = assert!(INSTRUCTIONS.is_ascii() && PREFERENCES_HEADING.is_ascii());
+
 #[derive(Deserialize, JsonSchema)]
 struct ListArgs {
     /// Only list notes in this directory.
@@ -417,9 +425,8 @@ fn instructions(preferences: &str) -> String {
         return INSTRUCTIONS.to_owned();
     }
 
-    let full = format!("{INSTRUCTIONS}\n\n# {PREFERENCES}\n\n{preferences}");
-    if full.chars().count() <= MAX_INSTRUCTIONS_CHARS {
-        return full;
+    if preferences.chars().count() <= MAX_PREFERENCES_CHARS {
+        return format!("{INSTRUCTIONS}{PREFERENCES_HEADING}{preferences}");
     }
     let start = format!(
         "{INSTRUCTIONS}\n\n# Start of {PREFERENCES}: it's too long to show here, so `read` it \
@@ -555,6 +562,13 @@ mod tests {
         ];
         assert_eq!(search(&notes, &["tmpfs"]), ["tmpfs.md", "d.md", "c.md"]);
         assert_eq!(search(&notes, &["out", "of", "memory"])[0], "a.md");
+    }
+
+    #[test]
+    fn preferences_at_the_limit_are_shown_whole() {
+        let text = instructions(&"é".repeat(MAX_PREFERENCES_CHARS));
+        assert_eq!(text.chars().count(), MAX_INSTRUCTIONS_CHARS);
+        assert!(!text.contains("too long to show here"));
     }
 
     #[test]

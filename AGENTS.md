@@ -91,8 +91,9 @@ credentials for us.
 Agents tend to ignore tools that nobody mentions, so:
 
 - The server's MCP instructions say when to read and save notes, and include
-  `PREFERENCES.md`. Claude Code cuts instructions at 4,096 characters. Longer
-  preferences are cut with a request to `read` the file.
+  `PREFERENCES.md`. Claude Code cuts instructions at 4,096 characters. The tools
+  refuse to make preferences too long to fit. If a direct push does, they're cut
+  with a request to `read` the file.
 - `list` shows the `description` from each note's frontmatter, or its first line.
   It's generated on demand, so there's no index file to maintain or conflict.
 - `search` ranks notes that contain any of the words, because agents often
