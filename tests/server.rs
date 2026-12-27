@@ -215,7 +215,11 @@ async fn reading() {
         .call("search", json!({"query": "ARGS clap"}))
         .await
         .unwrap();
-    assert_eq!(text, "rust/cli.md: CLI tips\n  4: Use clap for args\n");
+    assert_eq!(
+        text,
+        "rust/cli.md: CLI tips\n  4: Use clap for args\n\
+         PREFERENCES.md: Use clap.\n  1: Use clap.\n"
+    );
 }
 
 #[tokio::test]

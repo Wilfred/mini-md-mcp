@@ -91,6 +91,9 @@ Agents tend to ignore tools that nobody mentions, so:
   preferences are cut with a request to `read` the file.
 - `list` shows the `description` from each note's frontmatter, or its first line.
   It's generated on demand, so there's no index file to maintain or conflict.
+- `search` ranks notes that contain any of the words, because agents often
+  include a word that the right note doesn't. Rare words count for more, as do
+  words in paths and headings.
 - Tool errors say what to do next.
 
 Clients also limit the size of results (about 25,000 tokens in Claude Code), so

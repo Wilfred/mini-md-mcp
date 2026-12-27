@@ -29,6 +29,7 @@ const MAX_INSTRUCTIONS_CHARS: usize = 4096;
 /// Clients limit the size of results: Claude Code allows about 25,000 tokens.
 const MAX_OUTPUT_BYTES: usize = 48_000;
 
+const MAX_SEARCH_RESULTS: usize = 10;
 const MAX_MATCHES_PER_NOTE: usize = 5;
 const MAX_LINE_BYTES: usize = 300;
 
@@ -57,8 +58,8 @@ struct ReadArgs {
 
 #[derive(Deserialize, JsonSchema)]
 struct SearchArgs {
-    /// Words to look for. Notes match if they contain all of them, in any
-    /// order and ignoring case. Use few, distinctive words.
+    /// Words to look for, ignoring case. Notes needn't contain all of them, but
+    /// those with more of them, or rarer ones, come first.
     query: String,
 }
 
@@ -219,45 +220,31 @@ impl NotesServer {
             return Err("the query is empty".to_owned());
         }
 
-        let mut results = vec![];
-        for Note { path, content } in self.store.notes("").await.map_err(report)? {
-            let text = format!("{path}\n{content}").to_lowercase();
-            if !words.iter().all(|word| text.contains(word)) {
-                continue;
-            }
+        let notes = self.store.notes("").await.map_err(report)?;
+        let results = rank(&notes, &words);
+        if results.is_empty() {
+            return Ok("No notes contain any of those words.".to_owned());
+        }
 
-            // Lines containing the most words first, then in file order.
-            let mut lines: Vec<(usize, usize, &str)> = content
-                .lines()
-                .enumerate()
-                .map(|(i, line)| {
-                    let lower = line.to_lowercase();
-                    let count = words.iter().filter(|word| lower.contains(*word)).count();
-                    (count, i + 1, line)
-                })
-                .filter(|(count, ..)| *count > 0)
-                .collect();
-            lines.sort_by_key(|(count, ..)| std::cmp::Reverse(*count));
-
-            let score = (lines.first().map_or(0, |line| line.0), lines.len());
-            let mut result = format!("{path}: {}\n", describe(&content));
-            for (_, number, line) in lines.iter().take(MAX_MATCHES_PER_NOTE) {
+        let mut output = String::new();
+        for Match { note, lines, .. } in results.iter().take(MAX_SEARCH_RESULTS) {
+            let _ = writeln!(output, "{}: {}", note.path, describe(&note.content));
+            for (number, line) in lines.iter().take(MAX_MATCHES_PER_NOTE) {
                 let line = truncate(line.trim(), MAX_LINE_BYTES);
-                let _ = writeln!(result, "  {number}: {line}");
+                let _ = writeln!(output, "  {number}: {line}");
             }
             if lines.len() > MAX_MATCHES_PER_NOTE {
-                let _ = writeln!(result, "  ({} more)", lines.len() - MAX_MATCHES_PER_NOTE);
+                let _ = writeln!(output, "  ({} more)", lines.len() - MAX_MATCHES_PER_NOTE);
             }
-            results.push((score, result));
         }
-        if results.is_empty() {
-            return Ok("No notes contain all of those words. Try fewer.".to_owned());
+        if results.len() > MAX_SEARCH_RESULTS {
+            let _ = writeln!(
+                output,
+                "({} weaker matches were left out)",
+                results.len() - MAX_SEARCH_RESULTS
+            );
         }
-
-        results.sort_by_key(|(score, _)| std::cmp::Reverse(*score));
-        Ok(limit_output(
-            results.into_iter().map(|(_, result)| result).collect(),
-        ))
+        Ok(limit_output(output))
     }
 
     #[tool(
@@ -441,6 +428,69 @@ fn instructions(preferences: &str) -> String {
     start.chars().take(MAX_INSTRUCTIONS_CHARS).collect()
 }
 
+struct Match<'a> {
+    note: &'a Note,
+    score: f64,
+    /// Matching lines and their numbers, best first.
+    lines: Vec<(usize, &'a str)>,
+}
+
+/// Find the notes containing any of `words`, which must be lowercase, with the
+/// best matches first.
+fn rank<'a>(notes: &'a [Note], words: &[&str]) -> Vec<Match<'a>> {
+    let texts: Vec<(String, String)> = notes
+        .iter()
+        .map(|note| {
+            let path = note.path.as_str().to_lowercase();
+            (path, note.content.to_lowercase())
+        })
+        .collect();
+
+    // Rare words say more about what a note is for than words like "the".
+    let words: Vec<(&str, f64)> = words
+        .iter()
+        .map(|word| {
+            let count = texts
+                .iter()
+                .filter(|(path, content)| path.contains(word) || content.contains(word))
+                .count();
+            (*word, (1.0 + notes.len() as f64 / count.max(1) as f64).ln())
+        })
+        .collect();
+    let score = |text: &str| -> f64 {
+        let found = words.iter().filter(|(word, _)| text.contains(word));
+        found.map(|(_, weight)| weight).sum()
+    };
+
+    let mut matches = vec![];
+    for (note, (path, content)) in notes.iter().zip(&texts) {
+        let total = score(&format!("{path}\n{content}"));
+        if total == 0.0 {
+            continue;
+        }
+        let headings: Vec<&str> = content.lines().filter(|l| l.starts_with('#')).collect();
+
+        let mut lines: Vec<(f64, usize, &str)> = note
+            .content
+            .lines()
+            .enumerate()
+            .map(|(i, line)| (score(&line.to_lowercase()), i + 1, line))
+            .filter(|(score, ..)| *score > 0.0)
+            .collect();
+        lines.sort_by(|a, b| b.0.total_cmp(&a.0));
+
+        matches.push(Match {
+            note,
+            score: total + score(path) + score(&headings.join("\n")),
+            lines: lines.into_iter().map(|(_, i, line)| (i, line)).collect(),
+        });
+    }
+    matches.sort_by(|a, b| {
+        (b.score.total_cmp(&a.score)).then_with(|| b.lines.len().cmp(&a.lines.len()))
+    });
+    matches
+}
+
 fn note_path(path: &str) -> Result<NotePath, String> {
     NotePath::new(path).map_err(report)
 }
@@ -466,6 +516,45 @@ mod tests {
     fn instructions_include_preferences() {
         assert_eq!(instructions("\n"), INSTRUCTIONS);
         assert!(instructions("Use clap.\n").ends_with("\n\nUse clap."));
+    }
+
+    fn search(notes: &[(&str, &str)], words: &[&str]) -> Vec<String> {
+        let notes: Vec<Note> = notes
+            .iter()
+            .map(|(path, content)| Note {
+                path: NotePath::new(path).unwrap(),
+                content: (*content).to_owned(),
+            })
+            .collect();
+        let matches = rank(&notes, words);
+        matches.iter().map(|m| m.note.path.to_string()).collect()
+    }
+
+    #[test]
+    fn search_ranks_partial_matches() {
+        let notes = [
+            ("a.md", "the the the"),
+            ("b.md", "the parser"),
+            ("c.md", "the parser crashed"),
+            ("d.md", "unrelated"),
+        ];
+        assert_eq!(
+            search(&notes, &["the", "parser", "crashed", "again"]),
+            ["c.md", "b.md", "a.md"]
+        );
+    }
+
+    #[test]
+    fn search_prefers_rare_words_paths_and_headings() {
+        let notes = [
+            ("a.md", "out of memory"),
+            ("b.md", "out of date"),
+            ("c.md", "out of tmpfs"),
+            ("d.md", "# tmpfs"),
+            ("tmpfs.md", "# tmpfs"),
+        ];
+        assert_eq!(search(&notes, &["tmpfs"]), ["tmpfs.md", "d.md", "c.md"]);
+        assert_eq!(search(&notes, &["out", "of", "memory"])[0], "a.md");
     }
 
     #[test]

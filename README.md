@@ -20,7 +20,7 @@ investigations, and lessons learnt.
 |---|---|
 | `list` | List notes with a one-line description of each |
 | `read` | Read notes, or whole directories |
-| `search` | Find notes containing some words |
+| `search` | Find the notes that best match some words |
 | `write` | Create or replace a note |
 | `edit` | Replace some text in a note |
 | `delete` | Delete a note |
