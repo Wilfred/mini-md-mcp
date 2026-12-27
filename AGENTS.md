@@ -75,6 +75,10 @@ also refreshed by polling, so they're fast and work offline.
 agents can't discard changes they haven't seen. `edit` doesn't need it, because
 the old text has to match exactly once.
 
+New paths can't differ from existing ones only by case. A `preferences.md` beside
+`PREFERENCES.md` would never be shown to agents, and the two can't be checked out
+together on macOS.
+
 There are no multi-note transactions. Merging notes takes several commits, and
 saving the merged note before deleting the originals means that an interrupted
 session leaves duplicates instead of losing content.

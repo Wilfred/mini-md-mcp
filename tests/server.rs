@@ -310,6 +310,28 @@ async fn new_preferences_reach_new_sessions() {
 }
 
 #[tokio::test]
+async fn paths_differing_only_by_case_are_rejected() {
+    let remote = Remote::new(&[("PREFERENCES.md", "Hi\n"), ("rust/cli.md", "x\n")]);
+    let client = remote.client().await;
+
+    for (path, existing) in [
+        ("preferences.md", "PREFERENCES.md"),
+        ("rust/CLI.md", "rust/cli.md"),
+        ("Rust/new.md", "rust"),
+    ] {
+        let args = json!({"path": path, "content": "x"});
+        let error = client.call("write", args).await.unwrap_err();
+        assert!(error.contains(&format!("from {existing}:")), "{error}");
+    }
+    let args = json!({"from": "rust/cli.md", "to": "Preferences.md"});
+    assert!(client.call("move", args).await.is_err());
+
+    let args = json!({"from": "rust/cli.md", "to": "rust/CLI.md"});
+    client.call("move", args).await.unwrap();
+    assert_eq!(remote.show("rust/CLI.md"), "x\n");
+}
+
+#[tokio::test]
 async fn paths_outside_the_notes_are_rejected() {
     let remote = Remote::new(&[("README.md", "Hi\n")]);
     std::fs::write(remote.path("secret.md"), "secret").unwrap();

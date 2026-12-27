@@ -228,7 +228,11 @@ impl Inner {
             } => {
                 let current = self.read(path)?;
                 match (&current, expected_hash) {
-                    (None, None) => {}
+                    (None, None) => {
+                        if let Some(existing) = self.case_variant(path)? {
+                            bail!("{path} differs only by case from {existing}: use that instead");
+                        }
+                    }
                     (None, Some(_)) => bail!(
                         "{path} no longer exists: omit expected_hash if you want to create it"
                     ),
@@ -270,6 +274,12 @@ impl Inner {
                     !self.root.try_exists(to.as_str())?,
                     "{to} already exists: choose another path, or delete it first"
                 );
+                // Changing the case of the note itself is fine.
+                if let Some(existing) = self.case_variant(to)?
+                    && existing != from.as_str()
+                {
+                    bail!("{to} differs only by case from {existing}: choose another path");
+                }
                 self.create_parent(to)?;
                 self.root.rename(from.as_str(), &self.root, to.as_str())?;
                 Ok(Some(content_hash(&content)))
@@ -288,6 +298,38 @@ impl Inner {
     fn read_existing(&self, path: &NotePath) -> Result<String> {
         self.read(path)?
             .ok_or_else(|| anyhow!("{path} doesn't exist"))
+    }
+
+    /// Find an existing file or directory that differs from `path`, or from one
+    /// of its parents, only by case.
+    fn case_variant(&self, path: &NotePath) -> Result<Option<String>> {
+        let mut parent = String::new();
+        for name in path.as_str().split('/') {
+            let entries = match parent.as_str() {
+                "" => self.root.entries()?,
+                parent => self.root.read_dir(parent)?,
+            };
+            let mut variant = None;
+            let mut exists = false;
+            for entry in entries {
+                let entry = entry?.file_name().to_string_lossy().into_owned();
+                if entry == name {
+                    exists = true;
+                } else if entry.to_lowercase() == name.to_lowercase() {
+                    variant = Some(entry);
+                }
+            }
+
+            let prefix = match parent.as_str() {
+                "" => String::new(),
+                parent => format!("{parent}/"),
+            };
+            if !exists {
+                return Ok(variant.map(|variant| prefix + &variant));
+            }
+            parent = prefix + name;
+        }
+        Ok(None)
     }
 
     fn write(&self, path: &NotePath, content: &str) -> Result<()> {
