@@ -98,7 +98,7 @@ impl Remote {
     }
 
     async fn store_in(&self, name: &str) -> anyhow::Result<Store> {
-        Store::open(&self.url(), "main", &self.path(name)).await
+        Store::open(&self.url(), "main", &self.path(name), Some(100)).await
     }
 
     async fn client(&self) -> Client {
@@ -310,10 +310,31 @@ async fn new_preferences_reach_new_sessions() {
 }
 
 #[tokio::test]
+async fn notes_cant_grow_past_the_limit() {
+    let long = "x".repeat(150);
+    let remote = Remote::new(&[("long.md", &long), ("ok.md", "y\n")]);
+    let client = remote.client().await;
+
+    let args = json!({"path": "new.md", "content": "x".repeat(101)});
+    let error = client.call("write", args).await.unwrap_err();
+    assert!(error.contains("101 bytes, and the limit is 100"), "{error}");
+    let args = json!({"path": "ok.md", "old": "y", "new": long});
+    assert!(client.call("edit", args).await.is_err());
+    assert_eq!(remote.show("ok.md"), "y\n");
+
+    // A long note can be shortened, even if it's still too long.
+    let hash = client.hash("long.md").await;
+    let args = json!({"path": "long.md", "content": "x".repeat(120), "expected_hash": hash});
+    client.call("write", args).await.unwrap();
+}
+
+#[tokio::test]
 async fn preferences_cant_outgrow_the_instructions() {
     let long = "x".repeat(4000);
     let remote = Remote::new(&[("PREFERENCES.md", "Be terse.\n"), ("long.md", &long)]);
-    let store = remote.store().await;
+    let store = Store::open(&remote.url(), "main", &remote.path("server"), None)
+        .await
+        .unwrap();
 
     let error = store
         .apply("codex", None, edit("PREFERENCES.md", "terse", &long))

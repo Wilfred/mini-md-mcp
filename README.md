@@ -43,6 +43,9 @@ mini-md-mcp serve --remote git@github.com:YOU/notes.git --clone ./notes --tokens
 This serves MCP at `http://127.0.0.1:8080/mcp`. The clone is only a cache, and
 local changes in it are discarded.
 
+To keep notes short, add `--max-note-bytes 4096`. Changes that make a note longer
+than that are refused.
+
 ### On a VPS
 
 Use a [deploy key](https://docs.github.com/en/authentication/connecting-to-github-with-ssh/managing-deploy-keys)

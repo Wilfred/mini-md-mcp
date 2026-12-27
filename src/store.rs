@@ -70,6 +70,7 @@ struct Inner {
     repo: Repo,
     /// The working tree. Paths can't escape it, even through symlinks.
     root: Dir,
+    max_note_bytes: Option<usize>,
     /// Held while talking to the remote, so there's one writer at a time.
     sync: Mutex<()>,
     /// Held while using the working tree, but not during network requests, so
@@ -81,7 +82,12 @@ struct Inner {
 }
 
 impl Store {
-    pub async fn open(remote: &str, branch: &str, dir: &Path) -> Result<Self> {
+    pub async fn open(
+        remote: &str,
+        branch: &str,
+        dir: &Path,
+        max_note_bytes: Option<usize>,
+    ) -> Result<Self> {
         let repo = Repo::open(remote, branch, dir).await?;
         if let Err(e) = repo.fetch().await {
             tracing::warn!("starting with the notes from the last run: {e:#}");
@@ -92,6 +98,7 @@ impl Store {
         let inner = Inner {
             repo,
             root,
+            max_note_bytes,
             sync: Mutex::new(()),
             tree: RwLock::new(()),
             preferences: std::sync::RwLock::new("".into()),
@@ -243,9 +250,7 @@ impl Inner {
                     ),
                     (Some(current), Some(expected)) => check_hash(path, current, expected)?,
                 }
-                if path.as_str() == PREFERENCES {
-                    check_preferences_size(current.as_deref(), content)?;
-                }
+                self.check_size(path, current.as_deref(), content)?;
                 self.write(path, content)?;
                 Ok(Some(content_hash(content)))
             }
@@ -261,9 +266,7 @@ impl Inner {
                     ),
                 }
                 let content = current.replacen(old.as_str(), new, 1);
-                if path.as_str() == PREFERENCES {
-                    check_preferences_size(Some(&current), &content)?;
-                }
+                self.check_size(path, Some(&current), &content)?;
                 self.write(path, &content)?;
                 Ok(Some(content_hash(&content)))
             }
@@ -308,6 +311,25 @@ impl Inner {
     fn read_existing(&self, path: &NotePath) -> Result<String> {
         self.read(path)?
             .ok_or_else(|| anyhow!("{path} doesn't exist"))
+    }
+
+    /// Refuse changes that take a note over a size limit. Notes that are already
+    /// too long may stay that way or shrink, so they can be tidied in steps.
+    fn check_size(&self, path: &NotePath, current: Option<&str>, new: &str) -> Result<()> {
+        if let Some(max) = self.max_note_bytes
+            && new.len() > max
+            && current.is_none_or(|current| new.len() > current.len())
+        {
+            bail!(
+                "{path} would be {} bytes, and the limit is {max}: remove what's no longer \
+                 useful, or move a separate subject to its own note",
+                new.len()
+            );
+        }
+        if path.as_str() == PREFERENCES {
+            check_preferences_size(current, new)?;
+        }
+        Ok(())
     }
 
     /// Find an existing file or directory that differs from `path`, or from one

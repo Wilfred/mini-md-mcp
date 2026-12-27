@@ -67,6 +67,11 @@ struct ServeArgs {
         value_parser = clap::value_parser!(u64).range(1..)
     )]
     poll_seconds: u64,
+
+    /// Refuse changes that make a note longer than this. Longer notes can still
+    /// be shortened.
+    #[arg(long, env = "MINI_MD_MCP_MAX_NOTE_BYTES")]
+    max_note_bytes: Option<usize>,
 }
 
 #[tokio::main]
@@ -90,7 +95,7 @@ async fn main() -> Result<()> {
 
 async fn serve(args: ServeArgs) -> Result<()> {
     let tokens = Tokens::load(&args.tokens)?;
-    let store = Store::open(&args.remote, &args.branch, &args.clone).await?;
+    let store = Store::open(&args.remote, &args.branch, &args.clone, args.max_note_bytes).await?;
     tokio::spawn(poll(store.clone(), Duration::from_secs(args.poll_seconds)));
 
     let listener = TcpListener::bind(args.listen)
