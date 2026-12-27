@@ -18,6 +18,7 @@ use tokio::sync::{Mutex, RwLock};
 use crate::{
     git::Repo,
     notes::{NotePath, content_hash, relative_path},
+    server::MAX_PREFERENCES_CHARS,
 };
 
 /// Sent to clients when they connect, so agents see it without calling a tool.
@@ -69,6 +70,7 @@ struct Inner {
     repo: Repo,
     /// The working tree. Paths can't escape it, even through symlinks.
     root: Dir,
+    max_note_bytes: Option<usize>,
     /// Held while talking to the remote, so there's one writer at a time.
     sync: Mutex<()>,
     /// Held while using the working tree, but not during network requests, so
@@ -80,7 +82,12 @@ struct Inner {
 }
 
 impl Store {
-    pub async fn open(remote: &str, branch: &str, dir: &Path) -> Result<Self> {
+    pub async fn open(
+        remote: &str,
+        branch: &str,
+        dir: &Path,
+        max_note_bytes: Option<usize>,
+    ) -> Result<Self> {
         let repo = Repo::open(remote, branch, dir).await?;
         if let Err(e) = repo.fetch().await {
             tracing::warn!("starting with the notes from the last run: {e:#}");
@@ -91,6 +98,7 @@ impl Store {
         let inner = Inner {
             repo,
             root,
+            max_note_bytes,
             sync: Mutex::new(()),
             tree: RwLock::new(()),
             preferences: std::sync::RwLock::new("".into()),
@@ -228,7 +236,11 @@ impl Inner {
             } => {
                 let current = self.read(path)?;
                 match (&current, expected_hash) {
-                    (None, None) => {}
+                    (None, None) => {
+                        if let Some(existing) = self.case_variant(path)? {
+                            bail!("{path} differs only by case from {existing}: use that instead");
+                        }
+                    }
                     (None, Some(_)) => bail!(
                         "{path} no longer exists: omit expected_hash if you want to create it"
                     ),
@@ -238,6 +250,7 @@ impl Inner {
                     ),
                     (Some(current), Some(expected)) => check_hash(path, current, expected)?,
                 }
+                self.check_size(path, current.as_deref(), content)?;
                 self.write(path, content)?;
                 Ok(Some(content_hash(content)))
             }
@@ -253,6 +266,7 @@ impl Inner {
                     ),
                 }
                 let content = current.replacen(old.as_str(), new, 1);
+                self.check_size(path, Some(&current), &content)?;
                 self.write(path, &content)?;
                 Ok(Some(content_hash(&content)))
             }
@@ -270,6 +284,15 @@ impl Inner {
                     !self.root.try_exists(to.as_str())?,
                     "{to} already exists: choose another path, or delete it first"
                 );
+                // Changing the case of the note itself is fine.
+                if let Some(existing) = self.case_variant(to)?
+                    && existing != from.as_str()
+                {
+                    bail!("{to} differs only by case from {existing}: choose another path");
+                }
+                if to.as_str() == PREFERENCES {
+                    check_preferences_size(None, &content)?;
+                }
                 self.create_parent(to)?;
                 self.root.rename(from.as_str(), &self.root, to.as_str())?;
                 Ok(Some(content_hash(&content)))
@@ -288,6 +311,57 @@ impl Inner {
     fn read_existing(&self, path: &NotePath) -> Result<String> {
         self.read(path)?
             .ok_or_else(|| anyhow!("{path} doesn't exist"))
+    }
+
+    /// Refuse changes that take a note over a size limit. Notes that are already
+    /// too long may stay that way or shrink, so they can be tidied in steps.
+    fn check_size(&self, path: &NotePath, current: Option<&str>, new: &str) -> Result<()> {
+        if let Some(max) = self.max_note_bytes
+            && new.len() > max
+            && current.is_none_or(|current| new.len() > current.len())
+        {
+            bail!(
+                "{path} would be {} bytes, and the limit is {max}: remove what's no longer \
+                 useful, or move a separate subject to its own note",
+                new.len()
+            );
+        }
+        if path.as_str() == PREFERENCES {
+            check_preferences_size(current, new)?;
+        }
+        Ok(())
+    }
+
+    /// Find an existing file or directory that differs from `path`, or from one
+    /// of its parents, only by case.
+    fn case_variant(&self, path: &NotePath) -> Result<Option<String>> {
+        let mut parent = String::new();
+        for name in path.as_str().split('/') {
+            let entries = match parent.as_str() {
+                "" => self.root.entries()?,
+                parent => self.root.read_dir(parent)?,
+            };
+            let mut variant = None;
+            let mut exists = false;
+            for entry in entries {
+                let entry = entry?.file_name().to_string_lossy().into_owned();
+                if entry == name {
+                    exists = true;
+                } else if entry.to_lowercase() == name.to_lowercase() {
+                    variant = Some(entry);
+                }
+            }
+
+            let prefix = match parent.as_str() {
+                "" => String::new(),
+                parent => format!("{parent}/"),
+            };
+            if !exists {
+                return Ok(variant.map(|variant| prefix + &variant));
+            }
+            parent = prefix + name;
+        }
+        Ok(None)
     }
 
     fn write(&self, path: &NotePath, content: &str) -> Result<()> {
@@ -359,6 +433,18 @@ impl Change {
             Self::Move { from, to } => format!("Move {from} to {to}"),
         }
     }
+}
+
+/// Preferences that are too long would be cut in the server's instructions.
+fn check_preferences_size(current: Option<&str>, new: &str) -> Result<()> {
+    let size = |content: &str| content.trim().chars().count();
+    let new = size(new);
+    ensure!(
+        new <= MAX_PREFERENCES_CHARS || current.is_some_and(|current| new <= size(current)),
+        "{PREFERENCES} would be {new} characters, and only {MAX_PREFERENCES_CHARS} can be shown to \
+         every agent: shorten it, or put details in other notes"
+    );
+    Ok(())
 }
 
 fn check_hash(path: &NotePath, current: &str, expected: &str) -> Result<()> {

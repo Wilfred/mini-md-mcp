@@ -20,7 +20,7 @@ investigations, and lessons learnt.
 |---|---|
 | `list` | List notes with a one-line description of each |
 | `read` | Read notes, or whole directories |
-| `search` | Find notes containing some words |
+| `search` | Find the notes that best match some words |
 | `write` | Create or replace a note |
 | `edit` | Replace some text in a note |
 | `delete` | Delete a note |
@@ -42,6 +42,9 @@ mini-md-mcp serve --remote git@github.com:YOU/notes.git --clone ./notes --tokens
 
 This serves MCP at `http://127.0.0.1:8080/mcp`. The clone is only a cache, and
 local changes in it are discarded.
+
+To keep notes short, add `--max-note-bytes 4096`. Changes that make a note longer
+than that are refused.
 
 ### On a VPS
 

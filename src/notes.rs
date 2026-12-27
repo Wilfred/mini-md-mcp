@@ -48,6 +48,8 @@ pub fn relative_path(path: &str) -> Result<String> {
     for component in Path::new(path).components() {
         match component {
             Component::CurDir => {}
+            // Links between notes use these.
+            Component::ParentDir if parts.pop().is_some() => {}
             Component::Normal(part) => {
                 let part = part.to_string_lossy();
                 ensure!(
@@ -125,6 +127,7 @@ mod tests {
         assert_eq!(NotePath::new("./a//b.md").unwrap().as_str(), "a/b.md");
         assert_eq!(relative_path("a/").unwrap(), "a");
         assert_eq!(relative_path(".").unwrap(), "");
+        assert_eq!(relative_path("a/../b/c.md").unwrap(), "b/c.md");
     }
 
     #[test]

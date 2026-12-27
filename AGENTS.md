@@ -75,6 +75,10 @@ also refreshed by polling, so they're fast and work offline.
 agents can't discard changes they haven't seen. `edit` doesn't need it, because
 the old text has to match exactly once.
 
+New paths can't differ from existing ones only by case. A `preferences.md` beside
+`PREFERENCES.md` would never be shown to agents, and the two can't be checked out
+together on macOS.
+
 There are no multi-note transactions. Merging notes takes several commits, and
 saving the merged note before deleting the originals means that an interrupted
 session leaves duplicates instead of losing content.
@@ -87,10 +91,14 @@ credentials for us.
 Agents tend to ignore tools that nobody mentions, so:
 
 - The server's MCP instructions say when to read and save notes, and include
-  `PREFERENCES.md`. Claude Code cuts instructions at 4,096 characters. Longer
-  preferences are cut with a request to `read` the file.
+  `PREFERENCES.md`. Claude Code cuts instructions at 4,096 characters. The tools
+  refuse to make preferences too long to fit. If a direct push does, they're cut
+  with a request to `read` the file.
 - `list` shows the `description` from each note's frontmatter, or its first line.
   It's generated on demand, so there's no index file to maintain or conflict.
+- `search` ranks notes that contain any of the words, because agents often
+  include a word that the right note doesn't. Rare words count for more, as do
+  words in paths and headings.
 - Tool errors say what to do next.
 
 Clients also limit the size of results (about 25,000 tokens in Claude Code), so
